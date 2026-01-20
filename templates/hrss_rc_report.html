@@ -1,0 +1,176 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}HRSS/RC Report{% endblock %}
+
+{% block header %}HRSS/RC User Report{% endblock %}
+
+{% block content %}
+    <h2>All Users Report</h2>
+    <div id="usersReport">Loading users report...</div>
+
+{% endblock %}
+
+{% block body_extra %}
+<script>
+    // Helper function to fetch data from protected API (similar to dashboard)
+    async function fetchData(url, options = {}) {
+        const accessToken = localStorage.getItem('accessToken');
+        if (!accessToken) {
+            window.location.href = '/login/'; // Redirect to login if no token
+            return null;
+        }
+
+        options.headers = {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            'X-CSRFToken': '{{ csrf_token }}',
+            ...options.headers
+        };
+
+        try {
+            const response = await fetch(url, options);
+
+            if (response.status === 401) { // Token expired or invalid, try refreshing
+                const newAccessToken = await refreshAccessToken();
+                if (newAccessToken) {
+                    options.headers['Authorization'] = `Bearer ${newAccessToken}`;
+                    return fetchData(url, options); // Retry with new token
+                } else {
+                    window.location.href = '/login/'; // Redirect if refresh fails
+                    return null;
+                }
+            }
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(`API Error: ${response.status} - ${JSON.stringify(errorData)}`);
+            }
+            return response.status === 204 ? null : await response.json(); // Handle 204 No Content
+        } catch (error) {
+            console.error('Fetch error:', error);
+            alert('An error occurred: ' + error.message);
+            return null;
+        }
+    }
+
+    // Function to refresh access token (copied from dashboard.html, could be refactored)
+    async function refreshAccessToken() {
+        const refreshToken = localStorage.getItem('refreshToken');
+        if (!refreshToken) {
+            return null;
+        }
+
+        try {
+            const response = await fetch('/v1/token/refresh/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ refresh: refreshToken }),
+            });
+
+            if (response.ok) {
+                const result = await response.json();
+                localStorage.setItem('accessToken', result.access);
+                return result.access;
+            } else {
+                localStorage.removeItem('accessToken');
+                localStorage.removeItem('refreshToken');
+                return null;
+            }
+        } catch (error) {
+            console.error('Token refresh error:', error);
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('refreshToken');
+            return null;
+        }
+    }
+
+    // Function to render the users report
+    async function renderUsersReport() {
+        const usersReportDiv = document.getElementById('usersReport');
+        usersReportDiv.innerHTML = 'Loading users report...';
+        
+        const users = await fetchData('/v1/hr/users-report/');
+
+        if (users) {
+            usersReportDiv.innerHTML = '';
+            if (users.length > 0) {
+                const table = document.createElement('table');
+                table.style.width = '100%';
+                table.setAttribute('border', '1');
+                table.innerHTML = `
+                    <thead>
+                        <tr>
+                            <th>Email</th>
+                            <th>Name</th>
+                            <th>Role</th>
+                            <th>Status</th>
+                            <th>Forms</th>
+                            <th>Offer Data</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                `;
+                const tbody = table.querySelector('tbody');
+
+                users.forEach(user => {
+                    const row = document.createElement('tr');
+                    const formsSummary = user.form_submissions.map(fs => `${fs.form_type} (${fs.status})`).join(', ') || 'N/A';
+                    const offersSummary = user.offer_data.map(od => `${od.offer_id_c_hire} (${od.status})`).join(', ') || 'N/A';
+
+                    row.innerHTML = `
+                        <td>${user.email}</td>
+                        <td>${user.first_name} ${user.last_name}</td>
+                        <td>${user.role}</td>
+                        <td id="status-${user.id}">${user.onboarding_status}</td>
+                        <td>${formsSummary}</td>
+                        <td>${offersSummary}</td>
+                        <td>
+                            <select id="status-select-${user.id}" onchange="updateUserStatus('${user.id}')">
+                                <option value="">-- Change Status --</option>
+                                <option value="pending_registration" ${user.onboarding_status === 'pending_registration' ? 'selected' : ''}>Pending Registration</option>
+                                <option value="in_progress" ${user.onboarding_status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                                <option value="completed" ${user.onboarding_status === 'completed' ? 'selected' : ''}>Completed</option>
+                                <option value="offer_cancelled" ${user.onboarding_status === 'offer_cancelled' ? 'selected' : ''}>Offer Cancelled</option>
+                                <option value="rejected" ${user.onboarding_status === 'rejected' ? 'selected' : ''}>Rejected</option>
+                                <option value="declined" ${user.onboarding_status === 'declined' ? 'selected' : ''}>Declined</option>
+                                <option value="rescinded" ${user.onboarding_status === 'rescinded' ? 'selected' : ''}>Rescinded</option>
+                            </select>
+                        </td>
+                    `;
+                    tbody.appendChild(row);
+                });
+                usersReportDiv.appendChild(table);
+            } else {
+                usersReportDiv.textContent = 'No users found.';
+            }
+        } else {
+            usersReportDiv.textContent = 'Failed to load users report.';
+        }
+    }
+
+    // Function to update user status
+    async function updateUserStatus(userId) {
+        const selectElement = document.getElementById(`status-select-${userId}`);
+        const newStatus = selectElement.value;
+        if (!newStatus) return;
+
+        const response = await fetchData(`/v1/users/${userId}/status/`, {
+            method: 'PATCH',
+            body: JSON.stringify({ onboarding_status: newStatus }),
+        });
+
+        if (response) {
+            document.getElementById(`status-${userId}`).textContent = newStatus;
+            alert(`User ${userId} status updated to ${newStatus}`);
+        } else {
+            alert(`Failed to update status for user ${userId}.`);
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', renderUsersReport);
+</script>
+{% endblock %}

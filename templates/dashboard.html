@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Dashboard{% endblock %}
+
+{% block header %}Your Dashboard{% endblock %}
+
+{% block content %}
+    <h2>Hello, {{ request.user.first_name }} {{ request.user.last_name }} ({{ request.user.email }})</h2>
+    <p>Your Role: {{ request.user.role }}</p>
+    <p>Onboarding Status: {{ request.user.onboarding_status }}</p>
+
+    <h3>Your Forms</h3>
+    <div id="formsList">
+        {% if forms_data %}
+            <ul>
+                {% for form in forms_data %}
+                    <li>{{ form.get_form_type_display }}: {{ form.get_status_display }} (e-signature: {{ form.get_e_signature_status_display }})</li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p>No forms submitted yet.</p>
+        {% endif %}
+    </div>
+
+    <h3>Your Post-Joining Details</h3>
+    <div id="postJoiningDetails">
+        {% if post_joining_details %}
+            <p>Bank Name: {{ post_joining_details.bank_name|default:"N/A" }}</p>
+            <p>Account Number: {{ post_joining_details.account_number|default:"N/A" }}</p>
+            <p>Benefits Enrolled: {% if post_joining_details.benefits_enrolled %}Yes{% else %}No{% endif %}</p>
+            <p>Compliance Training: {% if post_joining_details.compliance_training_completed %}Completed{% else %}Not Completed{% endif %}</p>
+            <p>IT Asset Confirmed: {% if post_joining_details.it_asset_confirmed %}Yes{% else %}No{% endif %}</p>
+            <p>Buddy Assigned: {% if post_joining_details.buddy_assigned %}Yes{% else %}No{% endif %}</p>
+        {% else %}
+            <p>No post-joining details found.</p>
+        {% endif %}
+    </div>
+
+{% endblock %}

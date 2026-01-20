@@ -1,0 +1,169 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Post-Joining Details{% endblock %}
+
+{% block header %}Your Post-Joining Details{% endblock %}
+
+{% block content %}
+    <h2>Manage Your Post-Joining Information</h2>
+    <form id="postJoiningDetailsForm">
+        {% csrf_token %}
+        <div>
+            <label for="bank_name">Bank Name:</label>
+            <input type="text" id="bank_name" name="bank_name">
+        </div>
+        <div>
+            <label for="account_number">Account Number:</label>
+            <input type="text" id="account_number" name="account_number">
+        </div>
+        <div>
+            <input type="checkbox" id="benefits_enrolled" name="benefits_enrolled">
+            <label for="benefits_enrolled">Benefits Enrolled</label>
+        </div>
+        <div>
+            <input type="checkbox" id="compliance_training_completed" name="compliance_training_completed">
+            <label for="compliance_training_completed">Compliance Training Completed</label>
+        </div>
+        <div>
+            <input type="checkbox" id="it_asset_confirmed" name="it_asset_confirmed">
+            <label for="it_asset_confirmed">IT Asset Confirmed</label>
+        </div>
+        <div>
+            <input type="checkbox" id="buddy_assigned" name="buddy_assigned">
+            <label for="buddy_assigned">Buddy Assigned</label>
+        </div>
+        <button type="submit">Update Details</button>
+    </form>
+    <div id="postJoiningMessage"></div>
+
+{% endblock %}
+
+{% block body_extra %}
+<script>
+    // Helper function to fetch data from protected API (similar to dashboard, but adjusted)
+    async function fetchData(url, options = {}) {
+        const accessToken = localStorage.getItem('accessToken');
+        if (!accessToken) {
+            window.location.href = '/login/'; // Redirect to login if no token
+            return null;
+        }
+
+        options.headers = {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            'X-CSRFToken': '{{ csrf_token }}',
+            ...options.headers
+        };
+
+        try {
+            const response = await fetch(url, options);
+
+            if (response.status === 401) { // Token expired or invalid, try refreshing
+                const newAccessToken = await refreshAccessToken();
+                if (newAccessToken) {
+                    options.headers['Authorization'] = `Bearer ${newAccessToken}`;
+                    return fetchData(url, options); // Retry with new token
+                } else {
+                    window.location.href = '/login/'; // Redirect if refresh fails
+                    return null;
+                }
+            }
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(`API Error: ${response.status} - ${JSON.stringify(errorData)}`);
+            }
+            // For PATCH, response might be 200 OK with data, for GET it is always data
+            return response.status === 204 ? null : await response.json();
+        } catch (error) {
+            console.error('Fetch error:', error);
+            alert('An error occurred: ' + error.message);
+            return null;
+        }
+    }
+
+    // Function to refresh access token (copied from dashboard.html, could be refactored)
+    async function refreshAccessToken() {
+        const refreshToken = localStorage.getItem('refreshToken');
+        if (!refreshToken) {
+            return null;
+        }
+
+        try {
+            const response = await fetch('/v1/token/refresh/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ refresh: refreshToken }),
+            });
+
+            if (response.ok) {
+                const result = await response.json();
+                localStorage.setItem('accessToken', result.access);
+                return result.access;
+            } else {
+                localStorage.removeItem('accessToken');
+                localStorage.removeItem('refreshToken');
+                return null;
+            }
+        } catch (error) {
+            console.error('Token refresh error:', error);
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('refreshToken');
+            return null;
+        }
+    }
+
+
+    // Load existing details and populate form
+    async function loadPostJoiningDetails() {
+        const details = await fetchData('/v1/my-post-joining-details/');
+        if (details) {
+            document.getElementById('bank_name').value = details.bank_name || '';
+            document.getElementById('account_number').value = details.account_number || '';
+            document.getElementById('benefits_enrolled').checked = details.benefits_enrolled;
+            document.getElementById('compliance_training_completed').checked = details.compliance_training_completed;
+            document.getElementById('it_asset_confirmed').checked = details.it_asset_confirmed;
+            document.getElementById('buddy_assigned').checked = details.buddy_assigned;
+        } else {
+            document.getElementById('postJoiningMessage').style.color = 'red';
+            document.getElementById('postJoiningMessage').textContent = 'Failed to load details.';
+        }
+    }
+
+    // Handle form submission
+    document.getElementById('postJoiningDetailsForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        const formData = new FormData(form);
+        const data = {
+            bank_name: formData.get('bank_name'),
+            account_number: formData.get('account_number'),
+            benefits_enrolled: formData.get('benefits_enrolled') === 'on',
+            compliance_training_completed: formData.get('compliance_training_completed') === 'on',
+            it_asset_confirmed: formData.get('it_asset_confirmed') === 'on',
+            buddy_assigned: formData.get('buddy_assigned') === 'on',
+        };
+
+        const messageDiv = document.getElementById('postJoiningMessage');
+        messageDiv.textContent = 'Updating...';
+
+        const response = await fetchData('/v1/my-post-joining-details/', {
+            method: 'PATCH',
+            body: JSON.stringify(data),
+        });
+
+        if (response) {
+            messageDiv.style.color = 'green';
+            messageDiv.textContent = 'Post-Joining Details updated successfully!';
+        } else {
+            messageDiv.style.color = 'red';
+            messageDiv.textContent = 'Failed to update Post-Joining Details.';
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', loadPostJoiningDetails);
+</script>
+{% endblock %}

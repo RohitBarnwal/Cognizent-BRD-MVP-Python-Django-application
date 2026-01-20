@@ -1,0 +1,292 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Manage Forms{% endblock %}
+
+{% block header %}Form Management{% endblock %}
+
+{% block content %}
+    <h2>Your Forms</h2>
+    <div id="userFormsList">Loading your forms...</div>
+
+    <h3>Available Form Types</h3>
+    <div id="availableFormTypes"></div>
+    <div id="formEditor"></div>
+
+    <button id="createFormBtn" style="display:none;">Create New Form</button>
+
+{% endblock %}
+
+{% block body_extra %}
+<script>
+    const API_BASE_URL = ''; // Relative path, Django handles it
+    const formTypes = [
+        'PrivacyNotice', 'InsiderTrading', 'CompanyProperty', 'EquipmentRequest',
+        'PersonalDetails', 'NewHireTemplate', 'Beneficiarios', 'INFONAVIT', 'DocumentUpload'
+    ];
+
+    // Helper to get tokens
+    function getAuthHeaders() {
+        const accessToken = localStorage.getItem('accessToken');
+        return {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            'X-CSRFToken': '{{ csrf_token }}',
+        };
+    }
+
+    // Generic fetch function (similar to dashboard, but adjusted for forms)
+    async function fetchData(url, options = {}) {
+        options.headers = { ...getAuthHeaders(), ...options.headers };
+
+        try {
+            const response = await fetch(url, options);
+
+            if (response.status === 401) { // Unauthorized, token might be expired
+                const newAccessToken = await refreshAccessToken();
+                if (newAccessToken) {
+                    options.headers['Authorization'] = `Bearer ${newAccessToken}`;
+                    return await fetch(url, options); // Retry with new token
+                } else {
+                    window.location.href = '/login/'; // Redirect to login if refresh fails
+                    return null;
+                }
+            }
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(`API Error: ${response.status} - ${JSON.stringify(errorData)}`);
+            }
+            return await response.json();
+        } catch (error) {
+            console.error('Fetch error:', error);
+            alert('An error occurred: ' + error.message);
+            return null;
+        }
+    }
+
+    // Function to refresh access token (copied from dashboard.html, could be refactored)
+    async function refreshAccessToken() {
+        const refreshToken = localStorage.getItem('refreshToken');
+        if (!refreshToken) {
+            return null;
+        }
+
+        try {
+            const response = await fetch('/v1/token/refresh/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ refresh: refreshToken }),
+            });
+
+            if (response.ok) {
+                const result = await response.json();
+                localStorage.setItem('accessToken', result.access);
+                return result.access;
+            } else {
+                localStorage.removeItem('accessToken');
+                localStorage.removeItem('refreshToken');
+                return null;
+            }
+        } catch (error) {
+            console.error('Token refresh error:', error);
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('refreshToken');
+            return null;
+        }
+    }
+
+
+    // Function to render forms list
+    async function renderUserFormsList() {
+        const userFormsListDiv = document.getElementById('userFormsList');
+        userFormsListDiv.innerHTML = 'Loading your forms...';
+        const forms = await fetchData(`${API_BASE_URL}/v1/my-forms/`);
+
+        if (forms) {
+            userFormsListDiv.innerHTML = '';
+            if (forms.length > 0) {
+                const ul = document.createElement('ul');
+                forms.forEach(form => {
+                    const li = document.createElement('li');
+                    li.innerHTML = `
+                        ${form.form_type}: ${form.status} (e-signature: ${form.e_signature_status})
+                        <button onclick="editForm('${form.id}', '${form.form_type}')">Edit</button>
+                        <button onclick="deleteForm('${form.id}', '${form.form_type}')">Delete</button>
+                    `;
+                    ul.appendChild(li);
+                });
+                userFormsListDiv.appendChild(ul);
+            } else {
+                userFormsListDiv.textContent = 'You have not submitted any forms yet.';
+            }
+        } else {
+            userFormsListDiv.textContent = 'Failed to load forms.';
+        }
+    }
+
+    // Function to render available form types for creation
+    function renderAvailableFormTypes() {
+        const availableFormTypesDiv = document.getElementById('availableFormTypes');
+        availableFormTypesDiv.innerHTML = '<h4>Select a form to create/edit:</h4>';
+        const select = document.createElement('select');
+        select.id = 'selectFormType';
+        
+        const defaultOption = document.createElement('option');
+        defaultOption.value = '';
+        defaultOption.textContent = '-- Select Form Type --';
+        select.appendChild(defaultOption);
+
+        formTypes.forEach(type => {
+            const option = document.createElement('option');
+            option.value = type;
+            option.textContent = type;
+            select.appendChild(option);
+        });
+        availableFormTypesDiv.appendChild(select);
+        document.getElementById('createFormBtn').style.display = 'block';
+
+        select.addEventListener('change', (event) => {
+            const selectedFormType = event.target.value;
+            if (selectedFormType) {
+                renderFormEditor(null, selectedFormType); // Render empty form for creation
+            } else {
+                document.getElementById('formEditor').innerHTML = '';
+            }
+        });
+    }
+
+
+    // Function to render generic form editor
+    async function renderFormEditor(formId = null, formType = null) {
+        const formEditorDiv = document.getElementById('formEditor');
+        formEditorDiv.innerHTML = 'Loading form editor...';
+        let formData = {};
+        if (formId) {
+            formData = await fetchData(`${API_BASE_URL}/v1/my-forms/${formId}/`);
+            if (!formData) {
+                formEditorDiv.innerHTML = 'Failed to load form details.';
+                return;
+            }
+            formType = formData.form_type;
+        } else if (!formType) {
+            formEditorDiv.innerHTML = '';
+            return;
+        }
+
+        // --- Generic form content based on formType ---
+        let formContent = `<form id="genericForm" data-form-id="${formId || ''}" data-form-type="${formType}">
+            <h3>${formType} Form</h3>
+            <p>Status: <span id="currentStatus">${formData.status || 'yet_to_start'}</span></p>
+            <p>E-Signature Status: <span id="currentESignStatus">${formData.e_signature_status || 'pending'}</span></p>
+            
+            <label for="formStatus">Update Status:</label>
+            <select id="formStatus" name="status">
+                <option value="yet_to_start" ${formData.status === 'yet_to_start' ? 'selected' : ''}>Yet to start</option>
+                <option value="pending" ${formData.status === 'pending' ? 'selected' : ''}>Pending</option>
+                <option value="completed" ${formData.status === 'completed' ? 'selected' : ''}>Completed</option>
+            </select><br>
+
+            <label for="eSignStatus">Update E-Signature Status:</label>
+            <select id="eSignStatus" name="e_signature_status">
+                <option value="pending" ${formData.e_signature_status === 'pending' ? 'selected' : ''}>Pending</option>
+                <option value="signed" ${formData.e_signature_status === 'signed' ? 'selected' : ''}>Signed</option>
+                <option value="verified" ${formData.e_signature_status === 'verified' ? 'selected' : ''}>Verified</option>
+            </select><br>
+            
+            <h4>Data Payload (JSON)</h4>
+            <textarea id="dataPayload" name="data_payload" rows="10" cols="50">${JSON.stringify(formData.data_payload || {}, null, 2)}</textarea><br>
+
+            <button type="submit">${formId ? 'Update Form' : 'Create Form'}</button>
+            <button type="button" onclick="renderFormEditor()">Cancel</button>
+        </form>
+        <div id="formEditorMessage"></div>`;
+
+        formEditorDiv.innerHTML = formContent;
+
+        document.getElementById('genericForm').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const currentFormId = form.dataset.formId;
+            const currentFormType = form.dataset.formType;
+
+            const newStatus = document.getElementById('formStatus').value;
+            const newESignStatus = document.getElementById('eSignStatus').value;
+            let newDataPayload = {};
+            try {
+                newDataPayload = JSON.parse(document.getElementById('dataPayload').value);
+            } catch (e) {
+                document.getElementById('formEditorMessage').style.color = 'red';
+                document.getElementById('formEditorMessage').textContent = 'Invalid JSON in Data Payload.';
+                return;
+            }
+
+            const payload = {
+                form_type: currentFormType, // Always send form_type
+                status: newStatus,
+                e_signature_status: newESignStatus,
+                data_payload: newDataPayload,
+            };
+
+            const url = currentFormId ? `${API_BASE_URL}/v1/my-forms/${currentFormId}/` : `${API_BASE_URL}/v1/my-forms/`;
+            const method = currentFormId ? 'PATCH' : 'POST';
+
+            const messageDiv = document.getElementById('formEditorMessage');
+            messageDiv.textContent = 'Saving...';
+
+            const response = await fetchData(url, {
+                method: method,
+                body: JSON.stringify(payload),
+            });
+
+            if (response) {
+                messageDiv.style.color = 'green';
+                messageDiv.textContent = `Form ${currentFormId ? 'updated' : 'created'} successfully!`;
+                renderUserFormsList(); // Refresh list
+                renderFormEditor(); // Clear editor
+            } else {
+                messageDiv.style.color = 'red';
+                messageDiv.textContent = 'Failed to save form.';
+            }
+        });
+    }
+
+    function editForm(formId, formType) {
+        renderFormEditor(formId, formType);
+    }
+
+    async function deleteForm(formId, formType) {
+        if (!confirm(`Are you sure you want to delete the ${formType} form?`)) {
+            return;
+        }
+        const response = await fetchData(`${API_BASE_URL}/v1/my-forms/${formId}/`, {
+            method: 'DELETE',
+        });
+        if (response === null) { // Successful DELETE returns 204 No Content, so fetchData returns null
+            alert(`${formType} form deleted successfully.`);
+            renderUserFormsList();
+        } else {
+            alert(`Failed to delete ${formType} form.`);
+        }
+    }
+
+    document.getElementById('createFormBtn').addEventListener('click', () => {
+        const selectElement = document.getElementById('selectFormType');
+        const selectedFormType = selectElement.value;
+        if (selectedFormType) {
+            renderFormEditor(null, selectedFormType);
+        } else {
+            alert('Please select a form type to create.');
+        }
+    });
+
+
+    // Initial load
+    document.addEventListener('DOMContentLoaded', () => {
+        renderUserFormsList();
+        renderAvailableFormTypes();
+    });
+</script>
+{% endblock %}
